@@ -52,7 +52,8 @@ See [docs/DEXTER_INFERENCE_VERIFICATION.md](docs/DEXTER_INFERENCE_VERIFICATION.m
 - Xcode Command Line Tools (`clang`, `xcrun`)
 - [Zig 0.17.x](https://ziglang.org/)
 
-### 2. Build `faster_dexter`
+### 2. Download Prebuilt Binary (Recommended) or Build from Source
+Grab the prebuilt Apple Silicon binary (`macOS 15+`, zero Xcode/Zig needed) and Chrome extension ZIP from [**Releases**](https://github.com/neolite/faster-dexter/releases/latest), or build from source:
 ```sh
 make
 make test

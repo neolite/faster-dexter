@@ -16,13 +16,13 @@ src/metal_kernels.gen.metal: $(METAL_KERNEL_MODULES)
 	cat $(METAL_KERNEL_MODULES) > $@
 
 metal_compute.o: src/metal_compute.m src/metal_compute.h
-	clang -O3 -fobjc-arc -isysroot $(SDK) -c src/metal_compute.m -o metal_compute.o
+	clang -O3 -fobjc-arc -mmacosx-version-min=15.0 -isysroot $(SDK) -c src/metal_compute.m -o metal_compute.o
 
 dexter_run.o: src/dexter_run.zig src/dexter_engine.zig src/safetensors.zig $(BACKEND_DEPS) src/metal_kernels.gen.metal
-	zig build-obj -lc -O ReleaseFast src/dexter_run.zig -femit-bin=dexter_run.o
+	zig build-obj -lc -O ReleaseFast -target aarch64-macos.15.0 src/dexter_run.zig -femit-bin=dexter_run.o
 
 faster_dexter: dexter_run.o metal_compute.o src/metal_kernels.gen.metal
-	clang -O3 -isysroot $(SDK) dexter_run.o metal_compute.o -framework Metal -framework MetalPerformanceShaders -framework Foundation -framework ImageIO -framework CoreGraphics -o faster_dexter
+	clang -O3 -mmacosx-version-min=15.0 -isysroot $(SDK) dexter_run.o metal_compute.o -framework Metal -framework MetalPerformanceShaders -framework Foundation -framework ImageIO -framework CoreGraphics -o faster_dexter
 
 test:
 	zig test -lc src/backend/backend.zig

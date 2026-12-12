@@ -52,7 +52,8 @@
 - Xcode Command Line Tools (`clang`, `xcrun`)
 - [Zig 0.17.x](https://ziglang.org/)
 
-### 2. Сборка `faster_dexter`
+### 2. Скачать готовую сборку (рекомендуется) или собрать из исходников
+Готовый бинарник под Apple Silicon (`macOS 15+`, без установки Zig и Xcode) и ZIP-архив расширения для Chrome/Brave лежат в [**Releases**](https://github.com/neolite/faster-dexter/releases/latest), либо соберите сами:
 ```sh
 make
 make test
