@@ -1,5 +1,7 @@
 """CPU checks for the Dexter client. No checkpoint, Metal or live screen required."""
 
+import base64
+import io
 import struct
 import unittest
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ from PIL import Image
 
 from scripts import dexter_chrome_bridge as bridge
 from scripts import dexter_macos_test as runner
+from scripts import dexter_mcp as mcp
 
 
 class RunnerTests(unittest.TestCase):
@@ -42,6 +45,20 @@ class RunnerTests(unittest.TestCase):
             packet, fk, fvk = result
             self.assertEqual(struct.unpack_from("<I", packet, 4)[0], flags)
 
+    def test_frame_budget_invalidates_grid_but_preserves_fovea(self):
+        image = Image.new("RGB", (1800, 1169), "white")
+        cache = {}
+        fk = fvk = None
+        for limit, grid, flags in [(518400, (36, 54), 3), (425984, (32, 50), 1),
+                                   (425984, (32, 50), 0), (518400, (36, 54), 1)]:
+            packet, fk, fvk = runner.build_packet(
+                self.tok, image, "Click", (0.5, 0.5), cache, 128, 192, True, 8,
+                max_frame_pixels=limit, frame_version=1, use_delta=True,
+                last_sent_frame_key=fk, last_sent_fovea_key=fvk,
+            )
+            self.assertEqual(struct.unpack_from("<I", packet, 4)[0], flags)
+            self.assertEqual(struct.unpack_from("<4I", packet, 36), (*grid, 12, 12))
+
     def test_no_cache_client_always_sends_full_payload(self):
         proc = Mock()
         proc.stdout.readline.side_effect = [b"READY\n", b"{}", b"{}"]
@@ -67,3 +84,49 @@ class RunnerTests(unittest.TestCase):
             session = bridge.SessionState(last_pil_img=self.image, last_frame_version=1)
             reply = server._run_step_sync(session, dict(prompt="Click", reuse_frame=True))
             self.assertEqual(reply["execute_gesture"], gesture == 2)
+
+
+class McpCaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.server = mcp.DexterMcpServer("test", "model", session_open=True)
+        self.rect = dict(x=0, y=0, w=50, h=40)
+        self.jpeg = []
+        for color in ("black", "white"):
+            buf = io.BytesIO()
+            Image.new("RGB", (100, 80), color).save(buf, "JPEG", quality=90)
+            self.jpeg.append(buf.getvalue())
+
+    @patch.object(mcp, "_capture_screen")
+    def test_pointer_reuses_only_exact_captures_in_same_view(self, capture):
+        black, white = self.jpeg
+        shifted = dict(self.rect, x=1)
+        capture.side_effect = [(black, self.rect), (black, self.rect), (white, self.rect),
+                               (white, shifted), OSError("capture failed")]
+        first, _ = self.server._pointer_frame(None)
+        self.assertIs(self.server._pointer_frame(None)[0], first)
+        self.assertEqual(self.server.frame_version, 1)
+        self.assertEqual(self.server._pointer_frame(None)[0].getpixel((0, 0)), (255, 255, 255))
+        self.assertEqual(self.server.frame_version, 2)
+        self.assertEqual(self.server._pointer_frame(shifted)[1], shifted)
+        self.assertEqual(self.server.frame_version, 3)
+        with self.assertRaises(OSError):
+            self.server._pointer_frame(None)
+        self.server.frame_cache["patches"] = object()
+        self.server.handle_close()
+        self.assertIsNone(self.server._pointer_capture)
+        self.assertEqual(self.server.frame_cache, {})
+
+    @patch.object(mcp, "_capture_screen")
+    def test_native_reply_uses_fresh_jpeg_and_original_dimensions(self, capture):
+        black, white = self.jpeg
+        capture.side_effect = [(black, self.rect), (white, self.rect), (white, self.rect)]
+        self.server._pointer_frame(None)
+        self.server.native_jpeg = True
+        result = self.server.handle_act({})
+        self.assertEqual(base64.b64decode(result[1]["data"]), white)
+        self.assertEqual(self.server._frame_to_screen_point(50, 40), (25, 20))
+        self.server.native_jpeg = False
+        standard = self.server.handle_act({})
+        buf = io.BytesIO()
+        Image.open(io.BytesIO(white)).convert("RGB").save(buf, "JPEG", quality=75)
+        self.assertEqual(base64.b64decode(standard[1]["data"]), buf.getvalue())

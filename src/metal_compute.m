@@ -63,6 +63,12 @@ struct MetalCompute {
 
 struct MetalBuf {
     id<MTLBuffer> buf;
+    // One non-copying view per buffer. Weight layouts stay fixed across batch sizes.
+    MPSMatrix* matrix;
+    size_t matrix_offset;
+    uint32_t matrix_rows;
+    uint32_t matrix_columns;
+    MPSDataType matrix_type;
     size_t size;
     int resident;
 };
@@ -248,7 +254,10 @@ MetalBuf* mc_alloc_buf(MetalCompute* mc, size_t size_bytes, const char* tag) {
 void mc_free_buf(MetalCompute* mc, MetalBuf* buf) {
     if (!buf) return;
     if (mc && mc->wired_allocated >= buf->size) mc->wired_allocated -= buf->size;
-    @autoreleasepool { buf->buf = nil; }
+    @autoreleasepool {
+        buf->matrix = nil;
+        buf->buf = nil;
+    }
     free(buf);
 }
 
@@ -534,6 +543,21 @@ void mc_cmd_dexter_gemm_f16_b(MetalCmd* cmd, MetalBuf* W, MetalBuf* x, size_t x_
     mc_cmd_dexter_gemm_f16_ex(cmd, W, x, x_off, y, y_off, NULL, M, K, B, 0u);
 }
 
+static MPSMatrix* dexter_matrix_view(MetalBuf* buf, size_t offset, uint32_t rows, uint32_t columns, MPSDataType type) {
+    if (buf->matrix && buf->matrix_offset == offset && buf->matrix_rows == rows &&
+        buf->matrix_columns == columns && buf->matrix_type == type) {
+        return buf->matrix;
+    }
+    NSUInteger stride = (NSUInteger)columns * (type == MPSDataTypeFloat16 ? sizeof(uint16_t) : sizeof(float));
+    MPSMatrixDescriptor* desc = [MPSMatrixDescriptor matrixDescriptorWithRows:rows columns:columns rowBytes:stride dataType:type];
+    buf->matrix = [[MPSMatrix alloc] initWithBuffer:buf->buf offset:offset descriptor:desc];
+    buf->matrix_offset = offset;
+    buf->matrix_rows = rows;
+    buf->matrix_columns = columns;
+    buf->matrix_type = type;
+    return buf->matrix;
+}
+
 static MPSMatrixMultiplication* get_dexter_mps_matmul(MetalCompute* mc, uint32_t B, uint32_t M, uint32_t K, uint32_t is_accum, uint32_t res_f16) {
     for (uint32_t i = 0; i < mc->mps_cache_count; ++i) {
         DexterMpsEntry* e = &mc->mps_cache[i];
@@ -572,14 +596,10 @@ void mc_cmd_dexter_gemm_f16_h_ex(MetalCmd* cmd, MetalBuf* W, MetalBuf* x_h, size
             uint32_t is_accum = (!res_f16 && (epilogue & 2u)) ? 1u : 0u;
             @autoreleasepool {
                 MPSMatrixMultiplication* mpsOp = get_dexter_mps_matmul(cmd->mc, B, M, K, is_accum, res_f16);
-                MPSMatrixDescriptor* dLeft = [MPSMatrixDescriptor matrixDescriptorWithRows:B columns:K rowBytes:(NSUInteger)K * sizeof(uint16_t) dataType:MPSDataTypeFloat16];
-                MPSMatrixDescriptor* dRight = [MPSMatrixDescriptor matrixDescriptorWithRows:M columns:K rowBytes:(NSUInteger)K * sizeof(uint16_t) dataType:MPSDataTypeFloat16];
-                MPSMatrixDescriptor* dRes = res_f16
-                    ? [MPSMatrixDescriptor matrixDescriptorWithRows:B columns:M rowBytes:(NSUInteger)M * sizeof(uint16_t) dataType:MPSDataTypeFloat16]
-                    : [MPSMatrixDescriptor matrixDescriptorWithRows:B columns:M rowBytes:(NSUInteger)M * sizeof(float) dataType:MPSDataTypeFloat32];
-                MPSMatrix* mLeft = [[MPSMatrix alloc] initWithBuffer:x_h->buf offset:x_off descriptor:dLeft];
-                MPSMatrix* mRight = [[MPSMatrix alloc] initWithBuffer:W->buf offset:0 descriptor:dRight];
-                MPSMatrix* mRes = [[MPSMatrix alloc] initWithBuffer:(res_f16 ? y_f16->buf : y_f32->buf) offset:y_off descriptor:dRes];
+                MPSMatrix* mLeft = dexter_matrix_view(x_h, x_off, B, K, MPSDataTypeFloat16);
+                MPSMatrix* mRight = dexter_matrix_view(W, 0, M, K, MPSDataTypeFloat16);
+                MPSMatrix* mRes = dexter_matrix_view(res_f16 ? y_f16 : y_f32, y_off, B, M,
+                                                    res_f16 ? MPSDataTypeFloat16 : MPSDataTypeFloat32);
                 if (cmd->enc) {
                     [cmd->enc endEncoding];
                     cmd->enc = nil;

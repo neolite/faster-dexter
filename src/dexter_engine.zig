@@ -1932,9 +1932,12 @@ pub const DexterEngine = struct {
         _ = try self.forwardPrefix(inp);
         _ = try self.forwardPrefix(inp);
         try self.profileWindow("cold-full", n_patches, B, 0, 5);
-        // Warm 128->192 (36 fovea tokens, N=144 patches) + 8 states + 4 head + 4 ts/tags = B=52 suffix
+        // Match the 192px runner packet: two vision tags, 36 fovea tokens,
+        // 8 states, two 7-token timestamps, 4 heads. Chrome prompt + 864x576 frame.
+        const suffix = 2 + 36 + 8 + 2 * 7 + 4;
+        const prefix = 8 + 2 + 27 * 18;
         self.fillVisionGridTables(12, 12);
-        try self.profileWindow("suffix-192-36tok", 144, 52, 506, 10);
+        try self.profileWindow("suffix-192-36tok", 144, suffix, prefix, 10);
     }
 
     fn layerNormNoAffine(x: []const f32, out: []f32) void {

@@ -33,7 +33,9 @@ if SCRIPT_DIR not in sys.path:
 from dexter_macos_test import (  # noqa: E402
     CLICK_GESTURES,
     GESTURE_NAMES,
+    MAX_PIXELS,
     DexterDaemonClient,
+    add_frame_limit_argument,
     evaluate_click_gate,
 )
 
@@ -202,7 +204,7 @@ def _main_display_points() -> tuple[int, int]:
     return 1440, 900
 
 
-def _capture_screen(watch: dict | None = None) -> tuple[Image.Image, dict]:
+def _capture_screen(watch: dict | None = None) -> tuple[bytes, dict]:
     disp_w, disp_h = _main_display_points()
     with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
         tmp_path = tf.name
@@ -214,19 +216,14 @@ def _capture_screen(watch: dict | None = None) -> tuple[Image.Image, dict]:
             cmd.extend(["-R", f"{rect['x']},{rect['y']},{rect['w']},{rect['h']}"])
         cmd.append(tmp_path)
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        img = Image.open(tmp_path).convert("RGB")
+        with open(tmp_path, "rb") as capture:
+            jpeg = capture.read()
     finally:
         try:
             os.unlink(tmp_path)
         except OSError:
             pass
-    return img, rect
-
-
-def _encode_jpeg_b64(img: Image.Image, quality: int = 75) -> str:
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=quality)
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+    return jpeg, rect
 
 
 def _cg_move(x: float, y: float):
@@ -355,6 +352,8 @@ class DexterMcpServer:
     settle_px: float = 16.0
     min_click_prob: float = 0.35
     max_steps: int = 8
+    max_frame_pixels: int = MAX_PIXELS
+    native_jpeg: bool = False
 
     session_open: bool = False
     actions_played: int = 0
@@ -362,6 +361,7 @@ class DexterMcpServer:
     last_frame_rect: dict | None = None
     frame_cache: dict = field(default_factory=dict)
     frame_version: int = 0
+    _pointer_capture: tuple[bytes, dict, Image.Image] | None = field(default=None, init=False, repr=False)
     tok: Tokenizer | None = None
     client: DexterDaemonClient | None = None
 
@@ -370,7 +370,7 @@ class DexterMcpServer:
             return
         tok_path = os.path.join(self.model_path, "processor", "tokenizer.json")
         self.tok = Tokenizer.from_file(tok_path)
-        self.client = DexterDaemonClient(self.bin_path, self.model_path, gemm_mode=self.gemm_mode)
+        self.client = DexterDaemonClient(self.bin_path, self.model_path, gemm_mode=self.gemm_mode, max_frame_pixels=self.max_frame_pixels)
 
     def _frame_to_screen_point(self, px: int, py: int) -> tuple[float, float]:
         if not self.last_frame_size or not self.last_frame_rect:
@@ -379,11 +379,22 @@ class DexterMcpServer:
         r = self.last_frame_rect
         return r["x"] + (px / max(1, fw)) * r["w"], r["y"] + (py / max(1, fh)) * r["h"]
 
+    def _pointer_frame(self, view: dict | None) -> tuple[Image.Image, dict]:
+        # Always recapture. Compare the compressed bytes before decoding or patchifying.
+        jpeg, rect = _capture_screen(view)
+        previous = self._pointer_capture
+        if previous is not None and rect == previous[1] and jpeg == previous[0]:
+            return previous[2], rect
+        with Image.open(io.BytesIO(jpeg)) as source:
+            img = source.convert("RGB")
+        self._pointer_capture = (jpeg, rect, img)
+        self.frame_version += 1
+        return img, rect
+
     def _run_pointer(self, instruction: str, view: dict | None, timeout_s: float) -> str:
         self._ensure_engine()
         assert self.client is not None and self.tok is not None
-        img, rect = _capture_screen(view if isinstance(view, dict) else None)
-        self.frame_version += 1
+        img, rect = self._pointer_frame(view)
         orig_w, orig_h = img.size
         logical_1x = (orig_w > rect["w"] * 1.5) or (orig_w > 2200 or orig_h > 1400)
 
@@ -505,15 +516,22 @@ class DexterMcpServer:
         if wait_s > 0 and not actions:
             time.sleep(min(wait_s, 5.0))
 
-        img, rect = _capture_screen(watch if isinstance(watch, dict) else None)
-        self.last_frame_size = img.size
+        # The response must show the fresh post-action frame, even on a pointer cache hit.
+        jpeg, rect = _capture_screen(watch if isinstance(watch, dict) else None)
+        with Image.open(io.BytesIO(jpeg)) as source:
+            width, height = source.size
+            if not self.native_jpeg:
+                buf = io.BytesIO()
+                source.convert("RGB").save(buf, format="JPEG", quality=75)
+                jpeg = buf.getvalue()
+        self.last_frame_size = (width, height)
         self.last_frame_rect = rect
 
         lines = ["session: live (faster-dexter Metal 16 Hz)"]
         lines.extend(f"news: {n}" for n in news)
         lines.append("playing: nothing")
         lines.append(
-            f"frame: {img.size[0]}x{img.size[1]} pixels showing {rect['w']}x{rect['h']} at ({rect['x']}, {rect['y']}) "
+            f"frame: {width}x{height} pixels showing {rect['w']}x{rect['h']} at ({rect['x']}, {rect['y']}) "
             "in screen points. x and y of click, drag, move and scroll are pixels of this frame"
         )
         if opened:
@@ -522,13 +540,15 @@ class DexterMcpServer:
 
         return [
             {"type": "text", "text": "\n".join(lines)},
-            {"type": "image", "data": _encode_jpeg_b64(img), "mimeType": "image/jpeg"},
+            {"type": "image", "data": base64.b64encode(jpeg).decode("ascii"), "mimeType": "image/jpeg"},
         ]
 
     def handle_close(self) -> list[dict]:
         if not self.session_open:
             return [{"type": "text", "text": "no session was open"}]
         self.session_open = False
+        self._pointer_capture = None
+        self.frame_cache.clear()
         played = self.actions_played
         self.actions_played = 0
         return [{"type": "text", "text": f"session closed ({played} actions played)"}]
@@ -546,6 +566,9 @@ def write_rpc(msg: dict):
 
 def main():
     p = argparse.ArgumentParser(description="Drop-in MCP server for faster-dexter (Steelman-Labs/dexter compatible)")
+    add_frame_limit_argument(p)
+    p.add_argument("--native-jpeg", action="store_true",
+                   help="Return the captured JPEG without re-encoding (may increase response size)")
     p.add_argument("--bin", default="./faster_dexter")
     p.add_argument("--model", default="models/Dexter-1-0.8B")
     p.add_argument("--gemm-mode", type=int, default=1)
@@ -556,6 +579,8 @@ def main():
         bin_path=args.bin,
         model_path=args.model,
         gemm_mode=args.gemm_mode,
+        max_frame_pixels=args.max_frame_pixels,
+        native_jpeg=args.native_jpeg,
         click_gate=args.click_gate,
     )
     try:

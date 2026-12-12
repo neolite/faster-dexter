@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-macOS dry-run & cached-prefix loop test for inkling_dexter --daemon.
+macOS dry-run & cached-prefix loop test for faster_dexter --daemon.
 
 Captures the live screen via `screencapture -x` (or uses `--image`),
-builds Dexter-1 DXFR packets, queries `./inkling_dexter --daemon`,
+builds Dexter-1 DXFR packets, queries `./faster_dexter --daemon`,
 prints step timings & cache_hit status, and draws a red crosshair at
 the predicted `(x, y)` coordinate onto `--out`.
 """
@@ -51,6 +51,19 @@ CLICK_GESTURES = {2, 3, 4}
 
 # Global timestamp token ID cache keyed by (id(tok), N_STATES, ACTION_OFFSET, CHUNK_SIZE, float(dt))
 _TS_TOKEN_CACHE = {}
+
+
+def add_frame_limit_argument(parser: argparse.ArgumentParser):
+    def frame_limit(value: str) -> int:
+        limit = int(value)
+        if not MIN_PIXELS <= limit <= MAX_PIXELS:
+            raise argparse.ArgumentTypeError(f"expected {MIN_PIXELS}..{MAX_PIXELS} pixels")
+        return limit
+
+    parser.add_argument(
+        "--max-frame-pixels", type=frame_limit, default=MAX_PIXELS,
+        help=f"Full-frame pixel budget before patch alignment (default {MAX_PIXELS}, try 425984 for speed)",
+    )
 
 
 def smart_resize(height: int, width: int, factor: int = FACTOR, min_pixels: int = MIN_PIXELS, max_pixels: int = MAX_PIXELS):
@@ -119,6 +132,7 @@ def build_packet(
     last_sent_frame_key: int | None = None,
     last_sent_fovea_key: int | None = None,
     frame_version: int | str | None = None,
+    max_frame_pixels: int = MAX_PIXELS,
 ) -> tuple[bytes, int, int]:
     task_str = prompt if prompt.endswith("\n") else prompt + "\n"
     orig_w, orig_h = pil_img.size
@@ -128,7 +142,9 @@ def build_packet(
 
     raw_digest = None
     frame_hit = False
-    if frame_cache is not None and frame_cache.get("size") == (orig_w, orig_h):
+    grid_h_px, grid_w_px = smart_resize(orig_h, orig_w, max_pixels=max_frame_pixels)
+    if (frame_cache is not None and frame_cache.get("size") == (orig_w, orig_h)
+            and frame_cache.get("grid") == (grid_h_px, grid_w_px)):
         if frame_version is not None:
             frame_hit = frame_cache.get("frame_version") == frame_version
         elif frame_cache.get("frame_version") is None:
@@ -142,12 +158,12 @@ def build_packet(
     else:
         if frame_version is None and raw_digest is None:
             raw_digest = hashlib.blake2b(pil_img.tobytes(), digest_size=8).digest()
-        grid_h_px, grid_w_px = smart_resize(orig_h, orig_w)
         frame_patches, f_gh, f_gw = image_patches(pil_img, (grid_w_px, grid_h_px))
         digest = hashlib.blake2b(frame_patches, digest_size=8).digest()
         frame_key = int.from_bytes(digest, "little") or 1
         if frame_cache is not None:
             frame_cache["size"] = (orig_w, orig_h)
+            frame_cache["grid"] = (grid_h_px, grid_w_px)
             frame_cache["frame_version"] = frame_version
             frame_cache["raw_digest"] = raw_digest
             frame_cache["patches"] = frame_patches
@@ -436,7 +452,9 @@ def write_dxfr(
 
 
 class DexterDaemonClient:
-    def __init__(self, bin_path: str, model_path: str, gemm_mode: int | None = None, no_cache: bool = False):
+    def __init__(self, bin_path: str, model_path: str, gemm_mode: int | None = None,
+                 no_cache: bool = False, max_frame_pixels: int = MAX_PIXELS):
+        self.max_frame_pixels = max_frame_pixels
         cmd = [bin_path, "--model", model_path, "--daemon"]
         self.no_cache = no_cache
         if no_cache:
@@ -482,6 +500,7 @@ class DexterDaemonClient:
             logical_1x=logical_1x,
             states_history=states_history,
             use_delta=use_delta and not self.no_cache,
+            max_frame_pixels=self.max_frame_pixels,
             last_sent_frame_key=self.last_frame_key,
             last_sent_fovea_key=self.last_fovea_key,
             frame_version=frame_version,
@@ -524,9 +543,10 @@ def run_benchmark_mode(
     n_states: int = N_STATES,
     gemm_mode: int | None = None,
     logical_1x: bool = True,
+    max_frame_pixels: int = MAX_PIXELS,
 ):
     tok = Tokenizer.from_file(os.path.join(model_path, "processor/tokenizer.json"))
-    client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode)
+    client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode, max_frame_pixels=max_frame_pixels)
     orig_w, orig_h = pil_img.size
     cursor = (0.5, 0.5)
     timings = []
@@ -649,9 +669,10 @@ def run_suite(
     confirm_crop: int = 128,
     confirm_render: int = 384,
     cursor_history: bool = False,
+    max_frame_pixels: int = MAX_PIXELS,
 ):
     orig_w, orig_h = pil_img.size
-    client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode)
+    client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode, max_frame_pixels=max_frame_pixels)
     frame_cache = {}
 
     # 12 real UI targets in 3600x2338 Retina coordinates: (name, category, prompt, bbox_x0y0x1y1)
@@ -856,7 +877,7 @@ def run_suite(
         client.close()
 
 
-def run_self_test(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tokenizer):
+def run_self_test(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tokenizer, max_frame_pixels: int = MAX_PIXELS):
     print("\n[self-test 1] Same-size frame switch & sub-pixel fovea invalidation")
     img_blk = Image.new("RGB", (320, 256), (0, 0, 0))
     img_wht = Image.new("RGB", (320, 256), (255, 255, 255))
@@ -895,8 +916,8 @@ def run_self_test(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tok
     print("\n[self-test 2] Uncached determinism (20x --no-cache DXFR) & 30-pair DXFD vs DXFR parity")
     W, H = pil_img.size
     for gm in [0, 1]:
-        c_nocache = DexterDaemonClient(bin_path, model_path, gemm_mode=gm, no_cache=True)
-        c_cache = DexterDaemonClient(bin_path, model_path, gemm_mode=gm, no_cache=False)
+        c_nocache = DexterDaemonClient(bin_path, model_path, gemm_mode=gm, max_frame_pixels=max_frame_pixels, no_cache=True)
+        c_cache = DexterDaemonClient(bin_path, model_path, gemm_mode=gm, max_frame_pixels=max_frame_pixels, no_cache=False)
         fc_t = {}
         try:
             pts = []
@@ -948,7 +969,7 @@ def run_self_test(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tok
             c_cache.close()
 
 
-def run_ab_192(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tokenizer, gemm_mode: int):
+def run_ab_192(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tokenizer, gemm_mode: int, max_frame_pixels: int = MAX_PIXELS):
     suite_targets = [
         ("Shell", "Click Shell in the top menu bar", (220, 8, 300, 62)),
         ("Window", "Click Window in the top menu bar", (1035, 8, 1150, 62)),
@@ -964,7 +985,7 @@ def run_ab_192(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tokeni
         ("Safari (visual)", "Click the blue compass icon on the right side of the Dock", (2961, 2190, 3071, 2310)),
     ]
     W, H = pil_img.size
-    client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode)
+    client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode, max_frame_pixels=max_frame_pixels)
     fc = {}
     stats = {
         "A": {"s0": [], "mov": [], "fov": [], "dec": [], "tot4": [], "final_ok": 0, "first_click_ok": 0},
@@ -1029,7 +1050,8 @@ def run_ab_192(bin_path: str, model_path: str, pil_img: Image.Image, tok: Tokeni
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--bin", default="./inkling_dexter")
+    add_frame_limit_argument(ap)
+    ap.add_argument("--bin", default="./faster_dexter")
     ap.add_argument("--model", default="models/Dexter-1-0.8B")
     ap.add_argument("--prompt", default="Click the Search bar")
     ap.add_argument("--image", default=None, help="Optional input image; otherwise captures macOS screen")
@@ -1083,13 +1105,13 @@ def main():
         orig_w, orig_h = pil_img.size
 
         if args.self_test:
-            run_self_test(args.bin, args.model, pil_img, tok)
+            run_self_test(args.bin, args.model, pil_img, tok, args.max_frame_pixels)
             return
 
         if args.ab_192:
             modes_to_run = [args.gemm_mode] if args.gemm_mode is not None else [0, 1]
             for gm in modes_to_run:
-                run_ab_192(args.bin, args.model, pil_img, tok, gm)
+                run_ab_192(args.bin, args.model, pil_img, tok, gm, args.max_frame_pixels)
             return
 
         if args.suite:
@@ -1112,6 +1134,7 @@ def main():
                 confirm_crop=args.confirm_crop,
                 confirm_render=args.confirm_render,
                 cursor_history=args.cursor_history,
+                max_frame_pixels=args.max_frame_pixels,
             )
             return
 
@@ -1132,6 +1155,7 @@ def main():
                     args.bin, args.model, args.prompt, pil_img,
                     crop, render, cf, loop_steps=loop_steps, n_states=st_n,
                     gemm_mode=args.gemm_mode, logical_1x=args.logical_1x,
+                    max_frame_pixels=args.max_frame_pixels,
                 )
                 step0_ms = timings[0][1]
                 step1_ms = timings[1][1]
@@ -1148,7 +1172,7 @@ def main():
                 print(f"| {m_name} | {s0:.1f} | {s1:.1f} | {sl:.1f} | {hz:.2f} | ({f_px[0]:.0f}, {f_px[1]:.0f}) | {err:.2f} px |")
             return
 
-        client = DexterDaemonClient(args.bin, args.model, gemm_mode=args.gemm_mode)
+        client = DexterDaemonClient(args.bin, args.model, gemm_mode=args.gemm_mode, max_frame_pixels=args.max_frame_pixels)
         frame_cache = {}
         # main captures/loads exactly once. Both passes share this immutable snapshot.
         frame_version = 1

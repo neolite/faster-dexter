@@ -33,7 +33,9 @@ if SCRIPT_DIR not in sys.path:
 from dexter_macos_test import (  # noqa: E402
     CLICK_GESTURES,
     GESTURE_NAMES,
+    MAX_PIXELS,
     DexterDaemonClient,
+    add_frame_limit_argument,
     evaluate_click_gate,
 )
 
@@ -69,6 +71,7 @@ class DexterBridgeServer:
         default_min_click_prob: float = 0.35,
         default_confirm_crop: int = 128,
         default_confirm_render: int = 384,
+        max_frame_pixels: int = MAX_PIXELS,
     ):
         self.bin_path = bin_path
         self.model_path = model_path
@@ -90,7 +93,7 @@ class DexterBridgeServer:
 
         print(f"[dexter-bridge] starting {bin_path} --model {model_path} --daemon ...", flush=True)
         t0 = time.perf_counter()
-        self.client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode, no_cache=no_cache)
+        self.client = DexterDaemonClient(bin_path, model_path, gemm_mode=gemm_mode, no_cache=no_cache, max_frame_pixels=max_frame_pixels)
         load_ms = (time.perf_counter() - t0) * 1000.0
         print(f"[dexter-bridge] daemon READY in {load_ms:.0f} ms", flush=True)
 
@@ -325,6 +328,7 @@ async def main_async(args):
         bin_path=args.bin,
         model_path=args.model,
         gemm_mode=args.gemm_mode,
+        max_frame_pixels=args.max_frame_pixels,
         no_cache=args.no_cache,
         default_crop=args.fovea_crop,
         default_render=args.fovea_render,
@@ -352,6 +356,7 @@ async def main_async(args):
 
 def main():
     p = argparse.ArgumentParser(description="Local WebSocket bridge for inkling_dexter Chrome extension")
+    add_frame_limit_argument(p)
     p.add_argument("--bin", default="./faster_dexter", help="Path to faster_dexter binary")
     p.add_argument("--model", default="models/Dexter-1-0.8B", help="Path to Dexter-1-0.8B model dir")
     p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")

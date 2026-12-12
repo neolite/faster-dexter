@@ -102,6 +102,17 @@ Or in any MCP client config (`mcpServers`):
 
 ---
 
+## Frame processing options
+
+The runner, MCP server and Chrome bridge accept `--max-frame-pixels` (65536–518400, default 518400). Try 425984 for a smaller global frame. The fovea and screen coordinate system stay unchanged. On one 3600×2338 screenshot the grid changed from 864×576 to 800×512. The default hit 9 of 12 targets and the smaller frame hit 10. Other budgets are experimental. Check small controls on your own screens before switching.
+
+MCP always captures a fresh image. It reuses decoded pixels and patches only for identical JPEG bytes and the same capture rectangle. With `--native-jpeg`, MCP returns the original post-action JPEG including its metadata, which can increase response size. Omit the flag for the default quality-75 output.
+
+```sh
+./scripts/start_dexter_mcp.sh --max-frame-pixels 425984 --native-jpeg
+./scripts/start_dexter_chrome.sh --max-frame-pixels 425984
+```
+
 ## Repository Layout
 
 ```text
