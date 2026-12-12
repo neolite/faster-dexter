@@ -1,6 +1,12 @@
-# faster-dexter
+<p align="center">
+  <img src="assets/logo.jpg" alt="faster-dexter" width="240" />
+</p>
 
-**English** | [Русский](README.ru.md)
+<h1 align="center">faster-dexter</h1>
+
+<p align="center">
+  <strong>English</strong> | <a href="README.ru.md">Русский</a>
+</p>
 
 **16 Hz (`58–64 ms/step`) native Zig + Apple Metal inference engine for [SteelmanLabs/Dexter-1-0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)** — plus a drop-in MCP server and Chrome/Brave MV3 extension for sub-second local computer use.
 

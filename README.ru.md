@@ -1,6 +1,12 @@
-# faster-dexter
+<p align="center">
+  <img src="assets/logo.jpg" alt="faster-dexter" width="240" />
+</p>
 
-[English](README.md) | **Русский**
+<h1 align="center">faster-dexter</h1>
+
+<p align="center">
+  <a href="README.md">English</a> | <strong>Русский</strong>
+</p>
 
 **Нативный Zig + Apple Metal движок на `16 Hz` (`58–64 ms/шаг`) для [SteelmanLabs/Dexter-1-0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)** — плюс drop-in MCP-сервер (1-в-1 с `Steelman-Labs/dexter`) и Chrome/Brave MV3 расширение для субсекундного локального Computer Use.
 

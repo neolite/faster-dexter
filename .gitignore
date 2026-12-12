@@ -12,7 +12,9 @@ models/
 *.bin
 *.png
 !chrome-extension/icons/*.png
+!assets/*.png
 *.jpg
+!assets/*.jpg
 .venv/
 .venv-*/
 __pycache__/
