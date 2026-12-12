@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inkling Dexter</title>
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="status-dot" id="statusDot"></span>
+      <div>
+        <div class="title">Inkling Dexter</div>
+        <div class="subtitle" id="statusText">Disconnected</div>
+      </div>
+    </div>
+    <button class="btn btn-ghost btn-sm" id="reconnectBtn" title="Reconnect to local bridge">Reconnect</button>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <label class="label" for="promptInput">Visual Task / Multi-Step Queue (1 step per line)</label>
+      <textarea
+        id="promptInput"
+        rows="4"
+        placeholder="Single step: Click the Search input box&#10;Or multi-step queue:&#10;Click the Search Wikipedia input box&#10;type+enter: Apple M5&#10;scroll: bottom"
+      ></textarea>
+      <div class="chips">
+        <button class="chip" data-prompt="auto: minesweeper">Play Minesweeper</button>
+        <button class="chip" data-prompt="Click the Search Wikipedia input box&#10;type+enter: Apple M5&#10;scroll: down">Wiki multi-step</button>
+        <button class="chip" data-prompt="Click the login link in the top right">HN login</button>
+        <button class="chip" data-prompt="scroll: bottom">Scroll bottom</button>
+      </div>
+      <div class="actions">
+        <button class="btn btn-primary" id="runBtn">Run on Active Tab</button>
+        <button class="btn btn-danger" id="stopBtn" disabled>Stop</button>
+        <button class="btn btn-ghost" id="clearOverlayBtn" title="Clear cursor overlay">Clear</button>
+      </div>
+      <div class="hint">Commands: <code>type:</code> <code>type+enter:</code> <code>key:</code> <code>scroll:</code> <code>wait:</code> <code>goto:</code> · <code>Cmd+Enter</code> run</div>
+    </section>
+
+    <section class="card">
+      <div class="row-between">
+        <span class="label">Click Verification Mode</span>
+        <span class="badge" id="modeBadge">128→192</span>
+      </div>
+      <div class="segmented" id="gateModeGroup">
+        <button class="seg active" data-gate="settle" title="Fast 16 Hz flight + settle-px confirmation (~465ms episode)">Settle</button>
+        <button class="seg" data-gate="hires" title="Fast flight + 128→384 hi-res confirm on click">Hi-Res</button>
+        <button class="seg" data-gate="off" title="Raw un-gated 16-17 Hz output">Raw</button>
+      </div>
+
+      <div class="toggles">
+        <label class="toggle">
+          <input type="checkbox" id="dryRunToggle" />
+          <span>Dry Run (overlay only, no real clicks)</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="stopOnClickToggle" checked />
+          <span>Stop after first confirmed click</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="staticQueueToggle" />
+          <span>Fast Static Queue (reuse ViT frame across steps)</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="liveCaptureToggle" />
+          <span>Live CDP frame every step (for dynamic/hover UI)</span>
+        </label>
+        <label class="toggle">
+          <input type="checkbox" id="overlayToggle" checked />
+          <span>Show cursor &amp; trail overlay</span>
+        </label>
+      </div>
+
+      <details class="advanced">
+        <summary>Bridge &amp; Gating Settings</summary>
+        <div class="adv-grid">
+          <label>
+            <span>Bridge WS URL</span>
+            <input type="text" id="wsUrlInput" value="ws://127.0.0.1:8765" />
+          </label>
+          <label>
+            <span>Max Steps</span>
+            <input type="number" id="maxStepsInput" min="1" max="60" value="12" />
+          </label>
+          <label>
+            <span>Settle Radius (px)</span>
+            <input type="number" id="settlePxInput" min="2" max="64" step="1" value="16" />
+          </label>
+          <label>
+            <span>Min Click Prob</span>
+            <input type="number" id="minProbInput" min="0.05" max="0.99" step="0.05" value="0.35" />
+          </label>
+        </div>
+      </details>
+    </section>
+
+    <section class="metrics">
+      <div class="metric">
+        <div class="metric-label">Loop</div>
+        <div class="metric-val" id="mHz">—</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Engine</div>
+        <div class="metric-val" id="mEngine">—</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Capture</div>
+        <div class="metric-val" id="mCap">—</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Episode</div>
+        <div class="metric-val" id="mEp">—</div>
+      </div>
+    </section>
+
+    <section class="card log-card">
+      <div class="row-between">
+        <span class="label">Step Trace</span>
+        <div class="log-actions">
+          <button class="btn-link" id="copyLogBtn" title="Copy trace as text">Copy</button>
+          <button class="btn-link" id="downloadLogBtn" title="Download full JSON trace">JSON</button>
+          <button class="btn-link" id="clearLogBtn" title="Clear log">Clear</button>
+        </div>
+      </div>
+      <div class="log-list" id="logList">
+        <div class="log-empty">Start bridge via <code>./scripts/start_dexter_chrome.sh</code>, then run a prompt.</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

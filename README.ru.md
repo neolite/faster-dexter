@@ -1,0 +1,109 @@
+# faster-dexter
+
+[English](README.md) | **Русский**
+
+**Нативный Zig + Apple Metal движок на `16 Hz` (`58–64 ms/шаг`) для [SteelmanLabs/Dexter-1-0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)** — плюс drop-in MCP-сервер (1-в-1 с `Steelman-Labs/dexter`) и Chrome/Brave MV3 расширение для субсекундного локального Computer Use.
+
+- **В ~12× быстрее** официального macOS-инференса Steelman Labs (`700+ ms/шаг` на Apple Silicon)
+- **В ~7–8× быстрее** браузерного WebGPU (`437–505 ms/шаг` на 38-ядерном M2 Max)
+- **В ~2.2× быстрее** целевого порога Dexter-1 (`133 ms` / `7.5 Hz`) — **на базовом 14-ядерном M1 Pro**
+- **`~1.67 GiB`** памяти Metal, **ноль ML-зависимостей** для инференса (без PyTorch, MLX, ONNX и CUDA)
+
+---
+
+## Бенчмарки (Apple M1 Pro, 14-ядерный GPU, 16 GB)
+
+| Рантайм / Железо | Тёплый шаг | Эпизод (4 шага) | Примечание |
+| :--- | ---: | ---: | :--- |
+| Steelman Labs official (PyTorch/MLX, Apple Silicon) | `700+ ms` | `~3000+ ms` | *«quality suffers and some gestures will fail»* |
+| `WaveCut/Dexterity` (WebGPU, 38-ядерный M2 Max) | `437–505 ms` | `~2000 ms` | Полный шаг без кэша в Chrome |
+| Нативный MLX `bf16` (38-ядерный M2 Max) | `330 ms` | `~1320 ms` | Референс без кэша |
+| **`faster-dexter` (Zig + Metal, 14-ядерный M1 Pro)** | **`58–64 ms` (`16 Hz`)** | **`442–465 ms`** | **4-уровневый кэш + `128→192` + `settle` gate** |
+
+Подробные профили кернелов, 200× проверки детерминизма и таблица по 12 реальным целям (`9/9` попаданий первым кликом на найденных целях, `0` моторных промахов, `0` байт утечек) — в [docs/DEXTER_INFERENCE_VERIFICATION.md](docs/DEXTER_INFERENCE_VERIFICATION.md).
+
+---
+
+## Ключевые оптимизации
+
+1. **Нативные Zig + Metal / MPS кернелы:**
+   - Single-encoder FP16 GEMM (`MPSMatrixMultiplication` с 512-слотовым кэшем + детерминированный `32×64` MMA fallback)
+   - SRAM-резидентный FP16-MMA Gated DeltaNet (`GDN`) WY prefill (`src/kernels/metal/dexter_gdn_fast.metal`)
+   - Тайл-FlashAttention `Br=64` FP16 для ViT и QSA (`src/kernels/metal/dexter_attn_gemm_fast.metal`)
+   - GPU PointerHead, вероятности `StepExpert` и pruning последнего слоя (`layer 23`)
+2. **4-уровневый кэш префикса + бинарный протокол `DXFD`:**
+   - Кэширует `vit_frame`, `vit_fovea`, `[prompt + frame]` GDN state (`S` + conv1d) & QSA KV прямо в Metal RAM.
+   - Дельта-протокол `DXFD` по stdin/stdout не пересылает неизменённые кадры (`~22 KB` вместо `~13 MB`).
+3. **Верификация клика (`settle` / `hires`) без лишних прогонов:**
+   - Подавляет преждевременные клики в полёте (`jump > settle_px` или `gesture_prob < min_click_prob`), с опциональной перепроверкой `128→384`.
+
+---
+
+## Быстрый старт (macOS Apple Silicon)
+
+### 1. Требования
+- macOS 15+ на Apple Silicon (M1 / M2 / M3 / M4 / M5)
+- Xcode Command Line Tools (`clang`, `xcrun`)
+- [Zig 0.17.x](https://ziglang.org/)
+
+### 2. Сборка `faster_dexter`
+```sh
+make
+make test
+```
+
+Синтетический Metal-бенчмарк (без скачивания весов):
+```sh
+./faster_dexter --bench --warmup 3 --iters 10
+```
+
+### 3. Скачивание весов `Dexter-1-0.8B` (~1.6 GB, Apache 2.0)
+```sh
+hf download SteelmanLabs/Dexter-1-0.8B --local-dir models/Dexter-1-0.8B
+```
+
+### 4. Расширение для Chrome / Brave (MV3)
+Установите лёгкие зависимости моста (`numpy`, `pillow`, `tokenizers`, `websockets`):
+```sh
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+./scripts/start_dexter_chrome.sh
+```
+
+Затем в **Chrome** или **Brave**:
+1. Откройте `chrome://extensions` (или `brave://extensions`) и включите **Developer mode**.
+2. Нажмите **Load unpacked** и выберите папку `chrome-extension/`.
+3. Нажмите на иконку расширения, чтобы открыть Side Panel, введите промпт (например, `Click the Search bar`) и нажмите `Cmd+Enter`.
+
+### 5. Drop-in MCP-сервер (Claude Code, Codex, Cursor, Antigravity, Pi)
+`faster-dexter` предоставляет ровно те же MCP-инструменты `act` (`pointer`, `click`, `drag`, `move`, `scroll`, `type`, `key`, `wait`) и `close`, что и [`Steelman-Labs/dexter`](https://github.com/Steelman-Labs/dexter), но на нативном Metal `16 Hz`:
+
+```sh
+# Claude Code
+claude mcp add faster-dexter -- /path/to/faster-dexter/scripts/start_dexter_mcp.sh
+```
+
+Или в конфигурации любого MCP-клиента (`mcpServers`):
+```json
+{
+  "mcpServers": {
+    "dexter": {
+      "command": "/path/to/faster-dexter/scripts/start_dexter_mcp.sh"
+    }
+  }
+}
+```
+
+---
+
+## План развития
+- [x] Нативный Zig + Apple Metal движок на `16 Hz` (`58–64 ms/шаг` на M1 Pro, 4-уровневый кэш префикса, `DXFD`, `settle`/`hires` click-gating)
+- [x] Расширение для Chrome / Brave (MV3, CDP захват/клики, Side Panel, Shadow-DOM оверлей траектории)
+- [x] Drop-in MCP-сервер (`act` + `close`, 1-в-1 совместимость с `Steelman-Labs/dexter`)
+- [ ] Встроенный BPE-токенайзер + WebSocket/HTTP на чистом Zig (один бинарник `faster_dexter serve` без Python)
+- [ ] Нативный `ScreenCaptureKit` захват экрана macOS (кадры напрямую в память без диска)
+- [ ] Нативный **CUDA**-бэкенд (`cuBLAS` + Tensor Cores → `40–100 Hz` на RTX 4060 / 5060 Ti)
+- [ ] Универсальный **WGSL (`wgpu-native`)** бэкенд для **Android** (on-device Vulkan), Windows/Linux (AMD/Intel) и браузерного WebGPU
+
+## Лицензия
+
+Apache License 2.0 (см. [LICENSE](LICENSE)). Веса модели принадлежат [Steelman Labs](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) (Apache 2.0).

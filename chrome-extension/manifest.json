@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Inkling Dexter — 16 Hz Local Vision Agent",
+  "version": "0.1.7",
+  "description": "Sub-second local computer-use agent powered by inkling_dexter on Apple Silicon Metal.",
+  "permissions": [
+    "activeTab",
+    "debugger",
+    "scripting",
+    "sidePanel",
+    "storage",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Open Inkling Dexter Side Panel",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

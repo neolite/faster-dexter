@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inkling Dexter — 10×10 Speed & Accuracy Grid</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --surface: #131b2b;
+      --cell: #1a2438;
+      --cell-hover: #243350;
+      --border: #2a3954;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #22d3ee;
+      --ok: #10b981;
+      --ok-bg: #064e3b;
+      --target: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      padding: 10px 14px 12px;
+      gap: 8px;
+    }
+    .hud {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 12px;
+      flex-shrink: 0;
+    }
+    .hud-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--accent);
+      letter-spacing: -0.01em;
+    }
+    .stat {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .stat b {
+      color: var(--text);
+      font-weight: 700;
+    }
+    .hud-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn {
+      background: var(--cell);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn-primary {
+      background: var(--accent);
+      color: #06131c;
+      border-color: var(--accent);
+    }
+    .grid {
+      flex: 1;
+      display: grid;
+      grid-template-columns: repeat(10, 1fr);
+      grid-template-rows: repeat(10, 1fr);
+      gap: 6px;
+      min-height: 0;
+    }
+    .cell {
+      background: var(--cell);
+      color: var(--text);
+      border: 1.5px solid var(--border);
+      border-radius: 8px;
+      font-size: 18px;
+      font-weight: 700;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      transition: transform 80ms ease, background 120ms ease, border-color 120ms ease;
+      user-select: none;
+    }
+    .cell:hover {
+      background: var(--cell-hover);
+      border-color: var(--accent);
+    }
+    .cell:active {
+      transform: scale(0.95);
+    }
+    .cell.queued {
+      border-color: rgba(245, 158, 11, 0.7);
+      box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.25);
+    }
+    .cell.hit {
+      background: var(--ok-bg);
+      border-color: var(--ok);
+      color: #ecfdf5;
+      box-shadow: 0 0 14px rgba(16, 185, 129, 0.35);
+    }
+    .cell .delta {
+      font-size: 10px;
+      font-weight: 500;
+      color: #6ee7b7;
+      margin-top: 1px;
+    }
+    .cell .order {
+      position: absolute;
+      top: 3px;
+      right: 5px;
+      font-size: 9px;
+      color: var(--muted);
+    }
+    .cell.hit .order {
+      color: #a7f3d0;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="hud">
+      <div class="hud-left">
+        <span class="brand">Dexter 10×10 Grid</span>
+        <span class="stat">Clicks: <b id="sClicks">0</b></span>
+        <span class="stat">Targets: <b id="sTargets">0/10</b></span>
+        <span class="stat">Avg: <b id="sAvg">—</b></span>
+        <span class="stat">Total: <b id="sTotal">—</b></span>
+        <span class="stat">Last: <b id="sLast">—</b></span>
+      </div>
+      <div class="hud-right">
+        <button class="btn btn-primary" id="copyQueueBtn" title="Copy 10-button multi-step queue for Dexter Side Panel">Copy 10-Btn Queue</button>
+        <button class="btn" id="shuffleBtn" title="Pick 10 new random targets">New 10</button>
+        <button class="btn" id="resetBtn">Reset</button>
+      </div>
+    </div>
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <script>
+    const gridEl = document.getElementById("grid");
+    const sClicks = document.getElementById("sClicks");
+    const sTargets = document.getElementById("sTargets");
+    const sAvg = document.getElementById("sAvg");
+    const sTotal = document.getElementById("sTotal");
+    const sLast = document.getElementById("sLast");
+    const copyQueueBtn = document.getElementById("copyQueueBtn");
+    const shuffleBtn = document.getElementById("shuffleBtn");
+    const resetBtn = document.getElementById("resetBtn");
+
+    let targets = [14, 87, 42, 5, 99, 33, 68, 21, 76, 50];
+    let hitSet = new Set();
+    let clickTimes = [];
+    let clickCount = 0;
+    const cells = new Map();
+
+    function buildGrid() {
+      gridEl.innerHTML = "";
+      cells.clear();
+      for (let i = 1; i <= 100; i++) {
+        const btn = document.createElement("button");
+        btn.className = "cell";
+        btn.dataset.num = String(i);
+        btn.innerHTML = `<span class="num">${i}</span><span class="delta"></span><span class="order"></span>`;
+        btn.addEventListener("click", () => onCellClick(i, btn));
+        gridEl.appendChild(btn);
+        cells.set(i, btn);
+      }
+      markTargets();
+    }
+
+    function markTargets() {
+      cells.forEach((btn) => btn.classList.remove("queued"));
+      targets.forEach((n) => {
+        const btn = cells.get(n);
+        if (btn) btn.classList.add("queued");
+      });
+      updateStats();
+    }
+
+    function onCellClick(num, btn) {
+      const now = performance.now();
+      clickCount += 1;
+      clickTimes.push(now);
+
+      const deltaMs = clickTimes.length > 1 ? Math.round(now - clickTimes[clickTimes.length - 2]) : 0;
+      btn.classList.add("hit");
+      btn.querySelector(".order").textContent = `#${clickCount}`;
+      if (deltaMs > 0) {
+        btn.querySelector(".delta").textContent = `${deltaMs}ms`;
+      } else {
+        btn.querySelector(".delta").textContent = "start";
+      }
+
+      if (targets.includes(num)) {
+        hitSet.add(num);
+      }
+      sLast.textContent = `#${num}${deltaMs ? ` (${deltaMs}ms)` : ""}`;
+      updateStats();
+    }
+
+    function updateStats() {
+      sClicks.textContent = String(clickCount);
+      sTargets.textContent = `${hitSet.size}/${targets.length}`;
+      if (clickTimes.length >= 2) {
+        const total = clickTimes[clickTimes.length - 1] - clickTimes[0];
+        const avg = total / (clickTimes.length - 1);
+        sTotal.textContent = `${(total / 1000).toFixed(2)}s`;
+        sAvg.textContent = `${Math.round(avg)}ms`;
+      } else {
+        sTotal.textContent = "—";
+        sAvg.textContent = "—";
+      }
+    }
+
+    function resetBoard() {
+      clickCount = 0;
+      clickTimes = [];
+      hitSet.clear();
+      sLast.textContent = "—";
+      cells.forEach((btn) => {
+        btn.classList.remove("hit");
+        btn.querySelector(".delta").textContent = "";
+        btn.querySelector(".order").textContent = "";
+      });
+      markTargets();
+    }
+
+    function pickRandom10() {
+      const pool = Array.from({ length: 100 }, (_, i) => i + 1);
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      targets = pool.slice(0, 10);
+      resetBoard();
+    }
+
+    copyQueueBtn.addEventListener("click", async () => {
+      const text = targets.map((n) => `Click button ${n}`).join("\n");
+      await navigator.clipboard.writeText(text);
+      const prev = copyQueueBtn.textContent;
+      copyQueueBtn.textContent = "Copied 10!";
+      setTimeout(() => { copyQueueBtn.textContent = prev; }, 1200);
+    });
+
+    shuffleBtn.addEventListener("click", pickRandom10);
+    resetBtn.addEventListener("click", resetBoard);
+
+    buildGrid();
+  </script>
+</body>
+</html>

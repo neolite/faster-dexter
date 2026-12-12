@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inkling Dexter — Minesweeper (System 2 + 15 Hz Vision)</title>
+  <style>
+    :root {
+      --bg: #0b101b;
+      --surface: #131b2b;
+      --cell-closed: #1d2940;
+      --cell-hover: #283858;
+      --cell-open: #0f1624;
+      --border: #2c3d5e;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #22d3ee;
+      --ok: #10b981;
+      --err: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      height: 100vh;
+      padding: 10px 14px 12px;
+      gap: 10px;
+    }
+    .hud {
+      width: 100%;
+      max-width: 780px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 12px;
+      flex-shrink: 0;
+    }
+    .hud-left {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--accent);
+    }
+    .stat {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .stat b { color: var(--text); }
+    .status-pill {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(34, 211, 238, 0.14);
+      color: var(--accent);
+    }
+    .status-pill.won {
+      background: rgba(16, 185, 129, 0.2);
+      color: #34d399;
+    }
+    .status-pill.lost {
+      background: rgba(239, 68, 68, 0.2);
+      color: #f87171;
+    }
+    .hud-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn {
+      background: var(--cell-closed);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn-primary {
+      background: var(--accent);
+      color: #06131c;
+      border-color: var(--accent);
+    }
+    .board-wrap {
+      flex: 1;
+      width: 100%;
+      max-width: 780px;
+      min-height: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .board {
+      width: min(100%, calc(100vh - 96px));
+      height: min(100%, calc(100vh - 96px));
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      grid-template-rows: repeat(9, 1fr);
+      gap: 5px;
+      background: var(--surface);
+      padding: 8px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    }
+    .cell {
+      background: var(--cell-closed);
+      border: 1.5px solid #354970;
+      border-radius: 7px;
+      color: #cbd5e1;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      transition: background 90ms ease, transform 70ms ease, border-color 90ms ease;
+    }
+    .cell:hover:not(.open) {
+      background: var(--cell-hover);
+      border-color: var(--accent);
+    }
+    .cell:active:not(.open) {
+      transform: scale(0.94);
+    }
+    .cell.open {
+      background: var(--cell-open);
+      border-color: #1c263b;
+      cursor: default;
+      font-size: 22px;
+      font-weight: 800;
+    }
+    .cell.flagged {
+      background: #2b1d28;
+      border-color: #f43f5e;
+      color: #fb7185;
+      font-size: 22px;
+    }
+    .cell.mine {
+      background: #450a0a;
+      border-color: #ef4444;
+      font-size: 22px;
+    }
+    .cell.n1 { color: #38bdf8; }
+    .cell.n2 { color: #34d399; }
+    .cell.n3 { color: #f87171; }
+    .cell.n4 { color: #a78bfa; }
+    .cell.n5 { color: #fb923c; }
+    .cell.n6 { color: #2dd4bf; }
+    .cell.n7 { color: #f1f5f9; }
+    .cell.n8 { color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="hud">
+      <div class="hud-left">
+        <span class="brand">Dexter Minesweeper 9×9</span>
+        <span class="status-pill" id="sStatus">Ready</span>
+        <span class="stat">Mines: <b id="sMines">10</b></span>
+        <span class="stat">Safe left: <b id="sSafe">71</b></span>
+        <span class="stat">Moves: <b id="sMoves">0</b></span>
+        <span class="stat">Time: <b id="sTime">0.0s</b></span>
+      </div>
+      <div class="hud-right">
+        <button class="btn btn-primary" id="copyAutoBtn" title="Copy 'auto: minesweeper' for Dexter Side Panel">Copy Auto-Play</button>
+        <button class="btn" id="newGameBtn">New Game</button>
+      </div>
+    </div>
+    <div class="board-wrap">
+      <div class="board" id="board"></div>
+    </div>
+  </div>
+
+  <script>
+    const ROWS = 9;
+    const COLS = 9;
+    const MINES = 10;
+    // Use 2-digit labels 11..91 on closed cells so they never collide with single-digit mine counts 1..8!
+    const LABEL_OFFSET = 11;
+
+    const boardEl = document.getElementById("board");
+    const sStatus = document.getElementById("sStatus");
+    const sMines = document.getElementById("sMines");
+    const sSafe = document.getElementById("sSafe");
+    const sMoves = document.getElementById("sMoves");
+    const sTime = document.getElementById("sTime");
+    const newGameBtn = document.getElementById("newGameBtn");
+    const copyAutoBtn = document.getElementById("copyAutoBtn");
+
+    let grid = [];
+    let minesPlaced = false;
+    let gameOver = false;
+    let won = false;
+    let moves = 0;
+    let startTime = null;
+    let timerId = null;
+
+    function cellLabel(r, c) {
+      return String(LABEL_OFFSET + r * COLS + c);
+    }
+
+    function neighbors(r, c) {
+      const out = [];
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          if (dr === 0 && dc === 0) continue;
+          const nr = r + dr, nc = c + dc;
+          if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) out.push([nr, nc]);
+        }
+      }
+      return out;
+    }
+
+    function placeMines(safeR, safeC) {
+      const forbidden = new Set([`${safeR},${safeC}`]);
+      for (const [nr, nc] of neighbors(safeR, safeC)) forbidden.add(`${nr},${nc}`);
+      const pool = [];
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (!forbidden.has(`${r},${c}`)) pool.push([r, c]);
+        }
+      }
+      for (let i = pool.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [pool[i], pool[j]] = [pool[j], pool[i]];
+      }
+      for (let i = 0; i < MINES; i++) {
+        const [mr, mc] = pool[i];
+        grid[mr][mc].mine = true;
+      }
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          grid[r][c].adj = neighbors(r, c).filter(([nr, nc]) => grid[nr][nc].mine).length;
+        }
+      }
+      minesPlaced = true;
+    }
+
+    function startClock() {
+      if (startTime !== null) return;
+      startTime = performance.now();
+      timerId = setInterval(() => {
+        if (gameOver) return;
+        sTime.textContent = `${((performance.now() - startTime) / 1000).toFixed(1)}s`;
+      }, 100);
+    }
+
+    function reveal(r, c) {
+      const cell = grid[r][c];
+      if (cell.open || cell.flagged || gameOver) return;
+      if (!minesPlaced) placeMines(r, c);
+      startClock();
+      moves += 1;
+
+      if (cell.mine) {
+        cell.open = true;
+        gameOver = true;
+        won = false;
+        // Reveal all mines
+        for (let rr = 0; rr < ROWS; rr++) {
+          for (let cc = 0; cc < COLS; cc++) {
+            if (grid[rr][cc].mine) grid[rr][cc].open = true;
+          }
+        }
+        render();
+        return;
+      }
+
+      // BFS flood-fill for 0s
+      const q = [[r, c]];
+      cell.open = true;
+      while (q.length) {
+        const [cr, cc] = q.shift();
+        if (grid[cr][cc].adj === 0) {
+          for (const [nr, nc] of neighbors(cr, cc)) {
+            const ncObj = grid[nr][nc];
+            if (!ncObj.open && !ncObj.flagged && !ncObj.mine) {
+              ncObj.open = true;
+              q.push([nr, nc]);
+            }
+          }
+        }
+      }
+
+      checkWin();
+      render();
+    }
+
+    function toggleFlag(r, c) {
+      const cell = grid[r][c];
+      if (cell.open || gameOver) return;
+      startClock();
+      moves += 1;
+      cell.flagged = !cell.flagged;
+      checkWin();
+      render();
+    }
+
+    function checkWin() {
+      let openSafe = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (grid[r][c].open && !grid[r][c].mine) openSafe++;
+        }
+      }
+      if (openSafe === ROWS * COLS - MINES) {
+        gameOver = true;
+        won = true;
+        // Auto-flag remaining mines on win
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            if (grid[r][c].mine) grid[r][c].flagged = true;
+          }
+        }
+      }
+    }
+
+    function render() {
+      let flaggedCount = 0;
+      let openSafe = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const cell = grid[r][c];
+          if (cell.flagged) flaggedCount++;
+          if (cell.open && !cell.mine) openSafe++;
+          const el = cell.el;
+          el.className = "cell";
+          if (cell.open) {
+            el.classList.add("open");
+            if (cell.mine) {
+              el.classList.add("mine");
+              el.textContent = "💣";
+            } else if (cell.adj > 0) {
+              el.classList.add(`n${cell.adj}`);
+              el.textContent = String(cell.adj);
+            } else {
+              el.textContent = "";
+            }
+          } else if (cell.flagged) {
+            el.classList.add("flagged");
+            el.textContent = "🚩";
+          } else {
+            el.textContent = cellLabel(r, c);
+          }
+        }
+      }
+
+      sMines.textContent = String(Math.max(0, MINES - flaggedCount));
+      sSafe.textContent = String(ROWS * COLS - MINES - openSafe);
+      sMoves.textContent = String(moves);
+      if (startTime !== null) {
+        sTime.textContent = `${((performance.now() - startTime) / 1000).toFixed(1)}s`;
+      }
+
+      sStatus.className = "status-pill";
+      if (gameOver && won) {
+        sStatus.classList.add("won");
+        sStatus.textContent = "VICTORY!";
+      } else if (gameOver && !won) {
+        sStatus.classList.add("lost");
+        sStatus.textContent = "BOOM!";
+      } else if (minesPlaced) {
+        sStatus.textContent = "Playing";
+      } else {
+        sStatus.textContent = "Ready";
+      }
+    }
+
+    function initGame() {
+      if (timerId) clearInterval(timerId);
+      timerId = null;
+      startTime = null;
+      minesPlaced = false;
+      gameOver = false;
+      won = false;
+      moves = 0;
+      sTime.textContent = "0.0s";
+      boardEl.innerHTML = "";
+      grid = [];
+
+      for (let r = 0; r < ROWS; r++) {
+        const row = [];
+        for (let c = 0; c < COLS; c++) {
+          const btn = document.createElement("button");
+          btn.className = "cell";
+          btn.dataset.label = cellLabel(r, c);
+          btn.addEventListener("click", () => reveal(r, c));
+          btn.addEventListener("contextmenu", (e) => {
+            e.preventDefault();
+            toggleFlag(r, c);
+          });
+          boardEl.appendChild(btn);
+          row.push({ r, c, mine: false, adj: 0, open: false, flagged: false, el: btn });
+        }
+        grid.push(row);
+      }
+      render();
+    }
+
+    // Honest System-2 Constraint Solver (reads ONLY open numbers & flags, never cell.mine!)
+    function computeNextBatch(maxBatch = 6) {
+      if (gameOver) return [];
+      if (!minesPlaced) {
+        const centerLbl = cellLabel(4, 4);
+        return [{ prompt: `Click cell ${centerLbl}`, button: "left", label: centerLbl, reason: "opening" }];
+      }
+
+      const safeSet = new Map();
+      const mineSet = new Map();
+      const constraints = [];
+
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const cell = grid[r][c];
+          if (!cell.open || cell.adj === 0) continue;
+          const hidden = [];
+          let flags = 0;
+          for (const [nr, nc] of neighbors(r, c)) {
+            const nb = grid[nr][nc];
+            if (nb.flagged) flags++;
+            else if (!nb.open) hidden.push([nr, nc]);
+          }
+          if (hidden.length === 0) continue;
+          const rem = cell.adj - flags;
+          if (rem === 0) {
+            for (const [nr, nc] of hidden) safeSet.set(cellLabel(nr, nc), [nr, nc]);
+          } else if (rem === hidden.length) {
+            for (const [nr, nc] of hidden) mineSet.set(cellLabel(nr, nc), [nr, nc]);
+          } else if (rem > 0) {
+            constraints.push({ cells: new Set(hidden.map(([nr, nc]) => cellLabel(nr, nc))), rem });
+          }
+        }
+      }
+
+      // Subset constraint deduction (handles 1-2-1, 1-2-2-1, etc.)
+      if (safeSet.size === 0 && mineSet.size === 0) {
+        for (let i = 0; i < constraints.length; i++) {
+          for (let j = 0; j < constraints.length; j++) {
+            if (i === j) continue;
+            const A = constraints[i], B = constraints[j];
+            if (A.cells.size >= B.cells.size) continue;
+            let subset = true;
+            for (const k of A.cells) {
+              if (!B.cells.has(k)) { subset = false; break; }
+            }
+            if (!subset) continue;
+            const diff = [...B.cells].filter((k) => !A.cells.has(k));
+            const diffRem = B.rem - A.rem;
+            if (diffRem === 0) {
+              for (const lbl of diff) safeSet.set(lbl, true);
+            } else if (diffRem === diff.length) {
+              for (const lbl of diff) mineSet.set(lbl, true);
+            }
+          }
+        }
+      }
+
+      const actions = [];
+      for (const lbl of mineSet.keys()) {
+        actions.push({ prompt: `Click cell ${lbl}`, button: "right", label: lbl, reason: "mine" });
+      }
+      for (const lbl of safeSet.keys()) {
+        if (!mineSet.has(lbl)) {
+          actions.push({ prompt: `Click cell ${lbl}`, button: "left", label: lbl, reason: "safe" });
+        }
+      }
+
+      if (actions.length > 0) {
+        return actions.slice(0, maxBatch);
+      }
+
+      // Honest lowest-risk guess if board has a true ambiguity
+      let bestLabel = null;
+      let bestRisk = 2.0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const cell = grid[r][c];
+          if (cell.open || cell.flagged) continue;
+          const lbl = cellLabel(r, c);
+          let maxLocalRisk = 0.15;
+          for (const con of constraints) {
+            if (con.cells.has(lbl)) {
+              maxLocalRisk = Math.max(maxLocalRisk, con.rem / con.cells.size);
+            }
+          }
+          if (maxLocalRisk < bestRisk) {
+            bestRisk = maxLocalRisk;
+            bestLabel = lbl;
+          }
+        }
+      }
+      if (bestLabel) {
+        return [{ prompt: `Click cell ${bestLabel}`, button: "left", label: bestLabel, reason: "guess" }];
+      }
+      return [];
+    }
+
+    window.__MINESWEEPER_SOLVER__ = {
+      getStatus: () => ({ over: gameOver, won, moves, minesPlaced }),
+      getNextBatch: (maxBatch = 6) => computeNextBatch(maxBatch),
+      reset: () => initGame(),
+    };
+
+    copyAutoBtn.addEventListener("click", async () => {
+      await navigator.clipboard.writeText("auto: minesweeper");
+      const prev = copyAutoBtn.textContent;
+      copyAutoBtn.textContent = "Copied!";
+      setTimeout(() => { copyAutoBtn.textContent = prev; }, 1200);
+    });
+
+    newGameBtn.addEventListener("click", initGame);
+
+    initGame();
+  </script>
+</body>
+</html>

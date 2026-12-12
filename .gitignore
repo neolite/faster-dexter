@@ -1,0 +1,20 @@
+# Build artifacts
+*.o
+src/metal_kernels.gen.metal
+faster_dexter
+inkling_dexter
+.zig-cache/
+zig-out/
+
+# Model weights & local caches
+models/
+*.safetensors
+*.bin
+*.png
+!chrome-extension/icons/*.png
+*.jpg
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+.DS_Store
