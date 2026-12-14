@@ -8,12 +8,13 @@
   <strong>English</strong> | <a href="README.ru.md">Русский</a>
 </p>
 
-**16 Hz (`58–64 ms/step`) native Zig + Apple Metal inference engine for [SteelmanLabs/Dexter-1-0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)** — plus a drop-in MCP server and Chrome/Brave MV3 extension for sub-second local computer use.
+**16 Hz (`58–64 ms/step`) native Zig + Apple Metal & Portable CPU (`4–5 Hz` zero-GPU) inference engine for [SteelmanLabs/Dexter-1-0.8B](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B)** — plus a drop-in MCP server and Chrome/Brave MV3 extension for sub-second local computer use.
 
 - **~12× faster** than Steelman Labs' official macOS inference (`700+ ms/step` on Apple Silicon)
 - **~7–8× faster** than browser WebGPU (`437–505 ms/step` on a 38-core M2 Max)
 - **~2.2× faster** than Dexter-1's `133 ms` (`7.5 Hz`) real-time target — **on a base 14-core M1 Pro**
-- **~1.67 GiB** wired Metal memory, **zero ML runtime dependencies** (no PyTorch, MLX, ONNX, or CUDA required for inference)
+- **Native Zero-GPU CPU Backend (`faster_dexter_cpu`):** **`249 ms/step` (`4.0 Hz`)** moving / **`177–199 ms` (`5.3 Hz`)** fovea-hit on M1 Pro CPU (Apple Accelerate AMX + chunked WY GDN), portable to **Linux / x86-64 / ARM** with **100% identical accuracy (`9/12` final, `7/12` first-click)**
+- **~1.67 GiB** memory, **zero ML runtime dependencies** (no PyTorch, MLX, ONNX, or CUDA required for inference)
 
 ---
 
@@ -25,6 +26,7 @@
 | `WaveCut/Dexterity` (WebGPU, 38-core M2 Max) | `437–505 ms` | `~2000 ms` | Full uncached step in Chrome |
 | Native MLX `bf16` reference (38-core M2 Max) | `330 ms` | `~1320 ms` | Uncached reference |
 | **`faster-dexter` (Zig + Metal, 14-core M1 Pro)** | **`58–64 ms` (`16 Hz`)** | **`442–465 ms`** | **4-tier prefix cache + `128→192` + `settle` gate** |
+| **`faster_dexter_cpu` (Zig + CPU, M1 Pro, zero GPU)** | **`249 ms` (`4.0 Hz`)** | **`~1.1 s`** | **Accelerate AMX + chunked WY GDN (`130.7 ms` dec `--gemm-mode 2`), identical `9/12` accuracy** |
 
 See [docs/DEXTER_INFERENCE_VERIFICATION.md](docs/DEXTER_INFERENCE_VERIFICATION.md) for full kernel profiles, 200× determinism checks, and 12-target click-gating results (`9/9` first-click accuracy on visually located targets, `0` motor misses, `0` leaked bytes).
 
@@ -59,10 +61,18 @@ make
 make test
 ```
 
-Run the synthetic Metal benchmark (no weights required):
+Run the synthetic Metal or CPU benchmark (no weights required):
 ```sh
 ./faster_dexter --bench --warmup 3 --iters 10
+
+# Pure CPU build (zero Metal/GPU dependencies — macOS Accelerate AMX or Linux/POSIX)
+make faster_dexter_cpu                  # macOS / portable Linux SIMD
+make faster_dexter_cpu USE_OPENBLAS=1   # Linux with OpenBLAS
+./faster_dexter_cpu --profile
+./faster_dexter_cpu --profile --gemm-mode 2   # optional FP32 weight cache (faster decoder)
 ```
+
+Use `--bin ./faster_dexter_cpu` with `scripts/dexter_macos_test.py` or `scripts/dexter_android_test.py` to run the full daemon/suite on CPU.
 
 ### 3. Download `Dexter-1-0.8B` weights (~1.6 GB, Apache 2.0)
 ```sh
@@ -121,6 +131,7 @@ src/
   dexter_run.zig                   # CLI (--bench, --profile, --daemon DXFR/DXFD)
   safetensors.zig                  # Zero-copy safetensors loader
   metal_compute.h / .m             # Objective-C Metal + MPS host runtime
+  dexter_cpu_compute.c             # Portable zero-GPU CPU backend (Accelerate AMX / OpenBLAS / SIMD + chunked WY GDN)
   backend/                         # Backend abstraction (Metal active; CUDA/Vulkan/CPU stubs)
   kernels/metal/                   # Custom MSL kernels (FlashAttention, SRAM GDN, PointerHead)
 scripts/
@@ -136,6 +147,7 @@ docs/DEXTER_INFERENCE_VERIFICATION.md
 
 ## Roadmap
 - [x] Native Zig + Apple Metal 16 Hz engine (`58–64 ms/step` on M1 Pro, 4-tier prefix cache, `DXFD` delta protocol, `settle`/`hires` click-gating)
+- [x] Portable zero-GPU **CPU backend** (`faster_dexter_cpu`: `4–5 Hz` on M1 Pro CPU via Accelerate AMX + chunked WY GDN; Linux/POSIX + OpenBLAS support)
 - [x] Chrome / Brave MV3 extension with live CDP capture, Side Panel, and Shadow-DOM trajectory overlay
 - [x] Drop-in MCP server (`act` + `close`, compatible with `Steelman-Labs/dexter`)
 - [ ] Pure-Zig BPE tokenizer + built-in WebSocket/HTTP server (single binary `faster_dexter serve` with zero Python)

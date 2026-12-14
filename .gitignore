@@ -2,7 +2,9 @@
 *.o
 src/metal_kernels.gen.metal
 faster_dexter
+faster_dexter_cpu
 inkling_dexter
+dist/
 .zig-cache/
 zig-out/
 
