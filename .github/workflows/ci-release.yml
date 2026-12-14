@@ -1,0 +1,157 @@
+name: CI & Cross-Platform Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  ZIG_VERSION: "0.17.1"
+
+jobs:
+  macos-arm64:
+    name: macOS ARM64 (Metal + CPU AMX)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build Metal & CPU binaries
+        run: |
+          make faster_dexter faster_dexter_cpu
+          otool -L faster_dexter_cpu
+
+      - name: Run Zig & Node tests
+        run: |
+          make test
+          ./faster_dexter_cpu
+
+      - name: Package macOS & Chrome Extension archives
+        run: |
+          TAG="${GITHUB_REF_NAME:-dev}"
+          mkdir -p dist/pkg_macos
+          cp faster_dexter faster_dexter_cpu README.md LICENSE dist/pkg_macos/
+          tar -czf "dist/faster-dexter-${TAG}-macos-arm64.tar.gz" -C dist/pkg_macos .
+          zip -qr "dist/faster-dexter-chrome-extension-${TAG}.zip" chrome-extension -x "*.DS_Store"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-artifacts
+          path: |
+            dist/faster-dexter-*-macos-arm64.tar.gz
+            dist/faster-dexter-chrome-extension-*.zip
+
+  cross-cpu:
+    name: Cross-Compile CPU (Linux x86_64/ARM64 + Windows x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+
+      - name: Generate embedded kernel bundle
+        run: make src/metal_kernels.gen.metal
+
+      - name: Cross-compile Linux x86_64, Linux ARM64, Windows x86_64
+        run: |
+          mkdir -p dist/pkg_lin_x64 dist/pkg_lin_arm64 dist/pkg_win_x64
+
+          zig build-exe -O ReleaseFast -fstrip -lc -target x86_64-linux-musl \
+            -Isrc src/dexter_run.zig src/dexter_cpu_compute.c \
+            -femit-bin=dist/pkg_lin_x64/faster_dexter_cpu
+
+          zig build-exe -O ReleaseFast -fstrip -lc -target aarch64-linux-musl \
+            -Isrc src/dexter_run.zig src/dexter_cpu_compute.c \
+            -femit-bin=dist/pkg_lin_arm64/faster_dexter_cpu
+
+          zig build-exe -O ReleaseFast -fstrip -lc -target x86_64-windows-gnu \
+            -Isrc src/dexter_run.zig src/dexter_cpu_compute.c \
+            -femit-bin=dist/pkg_win_x64/faster_dexter_cpu.exe
+
+      - name: Smoke-test Linux x86_64 binary
+        run: |
+          file dist/pkg_lin_x64/faster_dexter_cpu dist/pkg_lin_arm64/faster_dexter_cpu dist/pkg_win_x64/faster_dexter_cpu.exe
+          ./dist/pkg_lin_x64/faster_dexter_cpu
+
+      - name: Package Linux & Windows archives
+        run: |
+          TAG="${GITHUB_REF_NAME:-dev}"
+          cp README.md LICENSE dist/pkg_lin_x64/
+          cp README.md LICENSE dist/pkg_lin_arm64/
+          cp README.md LICENSE dist/pkg_win_x64/
+          tar -czf "dist/faster-dexter-cpu-${TAG}-linux-x86_64.tar.gz" -C dist/pkg_lin_x64 .
+          tar -czf "dist/faster-dexter-cpu-${TAG}-linux-aarch64.tar.gz" -C dist/pkg_lin_arm64 .
+          (cd dist/pkg_win_x64 && zip -q "../faster-dexter-cpu-${TAG}-windows-x86_64.zip" faster_dexter_cpu.exe README.md LICENSE)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-cpu-artifacts
+          path: |
+            dist/faster-dexter-cpu-*-linux-x86_64.tar.gz
+            dist/faster-dexter-cpu-*-linux-aarch64.tar.gz
+            dist/faster-dexter-cpu-*-windows-x86_64.zip
+
+  windows-smoke:
+    name: Windows x86_64 Smoke Test
+    runs-on: windows-latest
+    needs: cross-cpu
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-cpu-artifacts
+          path: dist
+
+      - name: Run faster_dexter_cpu.exe on Windows
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist\faster-dexter-cpu-*-windows-x86_64.zip | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath dist\win_test -Force
+          .\dist\win_test\faster_dexter_cpu.exe
+
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [macos-arm64, cross-cpu, windows-smoke]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "faster-dexter ${TAG} (Metal 16 Hz + Cross-Platform CPU: macOS, Windows, Linux)" \
+              --generate-notes
+          fi
